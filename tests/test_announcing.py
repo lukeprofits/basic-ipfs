@@ -168,3 +168,22 @@ def test_a_running_daemon_that_announces_otherwise_is_refused() -> None:
     plain = basic_ipfs.IPFSManager()
     plain._post = unreadable  # type: ignore[method-assign]
     plain._check_provide_strategy()
+
+
+def test_provide_stat_is_the_daemons_own_report() -> None:
+    m = basic_ipfs.IPFSManager()
+    report = {"Sweep": {"connectivity": {"status": "online"}, "schedule": {"keys": 3}}}
+
+    class Reply:
+        def json(self) -> Any:
+            return report
+
+    asked: list[str] = []
+
+    def post(endpoint: str, **kw: Any) -> Any:
+        asked.append(endpoint)
+        return Reply()
+
+    m._post = post  # type: ignore[method-assign,assignment]
+    assert m.provide_stat() == report
+    assert asked == ["provide/stat"]

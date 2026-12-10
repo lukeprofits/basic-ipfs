@@ -2075,6 +2075,18 @@ class IPFSManager:
         finally:
             resp.close()
 
+    def provide_stat(self) -> dict[str, Any]:
+        """How the daemon's announcing is going (`ipfs provide stat`): its
+        JSON as it is -- for Kubo 0.40's sweep provider, `Sweep` holds
+        `connectivity.status`, `schedule.keys` (CIDs scheduled to be
+        announced), `operations.past.keys_provided` / `keys_failed`, and
+        `timing.reprovides_interval`. Needs the daemon online."""
+        resp = self._post("provide/stat", timeout=30)
+        found = resp.json()
+        if not isinstance(found, dict):
+            raise IPFSError(f"provide/stat answered {found!r}")
+        return found
+
     def who_has(
         self, cid: str, *, limit: int = 20, timeout: float | None = 60
     ) -> list[str]:

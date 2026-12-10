@@ -274,6 +274,10 @@ the root of each file. A manager given a strategy will not attach to a
 daemon already running with another: `start()` raises rather than let it
 announce more than you asked.
 
+`provide_stat()` says how that announcing is going -- online or not, how many
+CIDs are scheduled, how many were announced and how many failed -- as Kubo's
+own `ipfs provide stat` reports it.
+
 ```python
 node = basic_ipfs.IPFSManager(provide_strategy="mfs")
 node.start()
