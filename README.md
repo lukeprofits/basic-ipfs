@@ -223,6 +223,22 @@ starts listening later has missed it. And this is Kubo's experimental pubsub
 (`Pubsub.Enabled`), which Kubo's maintainers describe as tuned for IPNS and
 may change, which is why it is off unless you ask.
 
+### A Kubo of your own
+
+`binary` runs a Kubo you built, with a plugin in it say, in place of the one this
+package installs, and `environment` is added to what it is run with. `settings`
+are Kubo config values by their dotted names. They must hold: a daemon that cannot
+be given them, or one already running without them, is an `IPFSError`.
+
+```python
+node = basic_ipfs.IPFSManager(
+    binary="/opt/my-kubo/ipfs",
+    environment={"MY_PLUGIN_KEY_FILE": "/home/me/key"},
+    settings={"Bootstrap": [], "Discovery.MDNS.Enabled": False},
+    repo="/home/me/node/ipfs", port=5101, gateway_port=8101, swarm_port=4101,
+)
+```
+
 ### Adding a file in place
 
 An ordinary `add` copies the file into the node's repository. For a large

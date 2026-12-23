@@ -43,7 +43,7 @@ import tarfile
 import threading
 import time
 import zipfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, TypedDict, overload
 from urllib.parse import quote, urljoin, urlparse
@@ -1083,6 +1083,9 @@ class IPFSManager:
         topics: bool = False,
         in_place: bool = False,
         provide_strategy: str | None = None,
+        binary: str | os.PathLike[str] | None = None,
+        settings: Mapping[str, Any] | None = None,
+        environment: Mapping[str, str] | None = None,
     ) -> None:
         # ``host`` / ``port`` pin this manager to one daemon endpoint. Left as
         # None they follow the module-level API_HOST / API_PORT, re-read on
@@ -1116,6 +1119,15 @@ class IPFSManager:
         # "mfs" announces only what is in the daemon's MFS (``mfs_add``), for
         # a program that must not be seen to hold most of what it holds.
         self._provide_strategy = provide_strategy
+        # ``binary`` is a Kubo of the caller's own -- one built with a plugin,
+        # say -- used in place of the one this package finds or downloads.
+        # ``environment`` is added to what it is run with.
+        self._own_binary = Path(binary) if binary is not None else None
+        self._environment = dict(environment or {})
+        # ``settings`` are Kubo config values by their dotted names, any JSON,
+        # put in last. Unlike the defaults above they must hold: a daemon that
+        # cannot be given them, or one already running without them, is refused.
+        self._settings = dict(settings or {})
         self._binary: Path | None = None
         self._repo: Path | None = None
         self._process: subprocess.Popen[bytes] | None = None
@@ -1140,7 +1152,9 @@ class IPFSManager:
         if self._initialised:
             return
         try:
-            self._binary = _find_or_install_kubo()
+            if self._own_binary is not None and not self._own_binary.is_file():
+                raise IPFSBinaryNotFound(f"there is no Kubo at {self._own_binary}")
+            self._binary = self._own_binary or _find_or_install_kubo()
             self._repo = self._repo_override or _get_repo_path()
             self._session = _build_api_session()
             # Re-read config every start so callers can change API_HOST/API_PORT
@@ -1161,11 +1175,13 @@ class IPFSManager:
                 self._configure_topics()
                 self._configure_in_place()
                 self._configure_provide_strategy()
+                self._configure_settings()
 
             _swarm_key_warn_if_world_readable()
             self._start_daemon()
             self._wait_for_api()
             self._check_provide_strategy()
+            self._check_settings()
         except BaseException:
             # A half-completed start must not leak the daemon we may have
             # just spawned: a startup failure after Popen (e.g. a slow
@@ -1203,6 +1219,7 @@ class IPFSManager:
 
     def _env(self) -> dict[str, str]:
         env = os.environ.copy()
+        env.update(self._environment)
         env["IPFS_PATH"] = str(self._repo)
         return env
 
@@ -1367,6 +1384,35 @@ class IPFSManager:
                 f"{running or 'all'!r}, not {self._provide_strategy!r}: stop it "
                 "and start again, so that this manager can set it"
             )
+
+    def _configure_settings(self) -> None:
+        for name, value in self._settings.items():
+            try:
+                self._run_cli("config", "--json", name, json.dumps(value))
+            except subprocess.CalledProcessError as exc:
+                raise IPFSError(
+                    f"could not set {name}: {exc.stderr.strip()}"
+                ) from exc
+
+    def _check_settings(self) -> None:
+        """Refuse a daemon that does not run by the settings asked for: one
+        already running was started by somebody else, with their own."""
+        if not self._settings:
+            return
+        try:
+            running = self._post("config/show", timeout=5).json()
+        except (IPFSOperationError, ValueError) as exc:
+            raise IPFSError(f"could not read how this node is set: {exc}") from exc
+        for name, value in self._settings.items():
+            found: Any = running
+            for part in name.split("."):
+                found = found.get(part) if isinstance(found, dict) else None
+            # Kubo leaves out what is empty
+            if found != value and (found or value):
+                raise IPFSError(
+                    f"the daemon at {self._host}:{self._port} has {name} at "
+                    f"{found!r}, not {value!r}: stop it and start again"
+                )
 
     def _configure_in_place(self) -> None:
         if not self._in_place:
