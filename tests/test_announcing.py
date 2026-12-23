@@ -49,6 +49,26 @@ def test_mfs_add_and_remove_are_what_kubo_is_asked() -> None:
     ]
 
 
+def test_what_is_in_mfs_is_listed_by_name() -> None:
+    m = basic_ipfs.IPFSManager()
+    answer: Any = {"Entries": [{"Name": "a", "Hash": "bafya"}]}
+
+    class Reply:
+        def json(self) -> Any:
+            return answer
+
+    m._post = lambda *a, **k: Reply()  # type: ignore[method-assign,assignment]
+    assert m.mfs_list("/shown") == {"a": "bafya"}
+    answer = {"Entries": None}
+    assert m.mfs_list("/shown") == {}
+
+    def missing(*a: Any, **k: Any) -> Any:
+        raise basic_ipfs.IPFSOperationError("file does not exist")
+
+    m._post = missing  # type: ignore[method-assign]
+    assert m.mfs_list("/never") == {}
+
+
 @pytest.mark.skipif(not os.environ.get("IPFS_E2E"), reason="set IPFS_E2E=1")
 def test_only_what_is_in_mfs_is_scheduled_for_the_dht(tmp_path: Path) -> None:
     m = basic_ipfs.IPFSManager(

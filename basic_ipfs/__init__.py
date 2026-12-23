@@ -2190,6 +2190,19 @@ class IPFSManager:
             if "already" not in str(exc).lower():
                 raise
 
+    def mfs_list(self, path: str) -> dict[str, str]:
+        """What is in a folder of MFS: each name, and the CID it is. Empty if
+        there is no such folder."""
+        try:
+            found = self._post(
+                "files/ls", params={"arg": path, "long": "true"}, timeout=60
+            ).json()
+        except IPFSOperationError as exc:
+            if "does not exist" in str(exc):
+                return {}
+            raise
+        return {e["Name"]: e["Hash"] for e in found.get("Entries") or []}
+
     def mfs_remove(self, path: str) -> None:
         """Take ``path`` out of this node's MFS. Not there: fine."""
         try:
