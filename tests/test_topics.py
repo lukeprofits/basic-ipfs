@@ -79,10 +79,10 @@ def _until(condition: Any, seconds: float = 20.0) -> bool:
 @pytest.mark.skipif(not os.environ.get("IPFS_E2E"), reason="set IPFS_E2E=1")
 def test_what_one_node_publishes_another_hears(tmp_path: Path) -> None:
     a = basic_ipfs.IPFSManager(
-        port=5625, repo=tmp_path / "a", gateway_port=8625, swarm_port=4625, topics=True
+        port=5625, repo=tmp_path / "a", gateway_port=8625, swarm_port=4625, settings={"Swarm.AddrFilters": [], "Addresses.NoAnnounce": []}, topics=True
     )
     b = basic_ipfs.IPFSManager(
-        port=5626, repo=tmp_path / "b", gateway_port=8626, swarm_port=4626, topics=True
+        port=5626, repo=tmp_path / "b", gateway_port=8626, swarm_port=4626, settings={"Swarm.AddrFilters": [], "Addresses.NoAnnounce": []}, topics=True
     )
     try:
         a.start()

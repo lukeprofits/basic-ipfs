@@ -131,10 +131,10 @@ def test_streams_are_switched_on_only_when_asked() -> None:
 @pytest.mark.skipif(not os.environ.get("IPFS_E2E"), reason="set IPFS_E2E=1")
 def test_two_programs_talk_through_two_daemons(tmp_path: Path) -> None:
     a = basic_ipfs.IPFSManager(
-        port=5621, repo=tmp_path / "a", gateway_port=8621, swarm_port=4621, streams=True
+        port=5621, repo=tmp_path / "a", gateway_port=8621, swarm_port=4621, settings={"Swarm.AddrFilters": [], "Addresses.NoAnnounce": []}, streams=True
     )
     b = basic_ipfs.IPFSManager(
-        port=5622, repo=tmp_path / "b", gateway_port=8622, swarm_port=4622, streams=True
+        port=5622, repo=tmp_path / "b", gateway_port=8622, swarm_port=4622, settings={"Swarm.AddrFilters": [], "Addresses.NoAnnounce": []}, streams=True
     )
     try:
         a.start()

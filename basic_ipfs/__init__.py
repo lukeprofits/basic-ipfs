@@ -2120,16 +2120,21 @@ class IPFSManager:
             err.succeeded_cids = succeeded
             raise err
 
-    def pin_ls(self) -> list[str]:
-        resp = self._post("pin/ls", params={"type": "recursive"}, timeout=10).json()
+    def pin_ls(self, *, alone: bool = False) -> list[str]:
+        """What is pinned with all that is under it, or with ``alone`` the
+        blocks pinned by themselves (``pin_add(cid, recursive=False)``)."""
+        kind = "direct" if alone else "recursive"
+        resp = self._post("pin/ls", params={"type": kind}, timeout=60).json()
         return list(resp.get("Keys", {}).keys())
 
-    def pin_check(self, cid: str) -> bool:
+    def pin_check(self, cid: str, *, alone: bool = False) -> bool:
+        """Is it pinned, with all that is under it; or with ``alone`` by itself?"""
         # Use type=recursive (matches pin_ls). Indirect pins (folder children)
         # are intentionally NOT counted — the only pins basic_ipfs creates are
         # recursive ones via add(), so this is the consistent answer.
         try:
-            self._post("pin/ls", params={"arg": cid, "type": "recursive"}, timeout=10)
+            kind = "direct" if alone else "recursive"
+            self._post("pin/ls", params={"arg": cid, "type": kind}, timeout=10)
             return True
         except IPFSOperationError as exc:
             if exc.is_not_pinned():
@@ -2251,14 +2256,19 @@ class IPFSManager:
             resp.close()
         return found[:limit]
 
-    def mfs_add(self, cid: str, path: str) -> None:
+    def mfs_add(self, cid: str, path: str, *, local_only: bool = False) -> None:
         """Put ``cid`` in this node's MFS at ``path``, making the folders on
         the way. Kept from garbage collection, and announced to the DHT by a
-        daemon started with ``provide_strategy="mfs"``. Already there: fine."""
+        daemon started with ``provide_strategy="mfs"``. Already there: fine.
+        One this node does not have is looked for on the network, unless
+        ``local_only``, which makes that an error at once."""
         folder = path.rsplit("/", 1)[0] or "/"
         self._post("files/mkdir", params={"arg": folder, "parents": "true"})
         try:
-            self._post("files/cp", params=[("arg", f"/ipfs/{cid}"), ("arg", path)])
+            params = [("arg", f"/ipfs/{cid}"), ("arg", path)]
+            if local_only:
+                params.append(("offline", "true"))
+            self._post("files/cp", params=params)
         except IPFSOperationError as exc:
             if "already" not in str(exc).lower():
                 raise

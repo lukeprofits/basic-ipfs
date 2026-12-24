@@ -335,6 +335,11 @@ For an isolated network where only your nodes can see each other, use
 `create_private_network()` on the first node and `join_private_network(key)`
 on the rest, both *before* `start()`. See [Privacy](#privacy) below.
 
+Two nodes on **one** machine are kept apart by Kubo 0.41 and later: the `server`
+profile this package starts with dials no address of the machine it runs on. Start
+each with `IPFSManager(..., settings={"Swarm.AddrFilters": [],
+"Addresses.NoAnnounce": []})`.
+
 ### Troubleshooting
 
 **`IPFSPortInUse` on startup.** Something else is on port 5001 (often another

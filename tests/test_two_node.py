@@ -26,9 +26,15 @@ if not os.environ.get("IPFS_E2E"):
     pytest.skip("set IPFS_E2E=1 to run two-node integration tests", allow_module_level=True)
 
 
+#: since Kubo 0.41 its `server` profile dials no address of this machine
+ONE_MACHINE = {"Swarm.AddrFilters": [], "Addresses.NoAnnounce": []}
+
+
 @pytest.fixture(scope="module", autouse=True)
 def _node_a():
-    basic_ipfs.start()
+    basic_ipfs.stop()  # one that another file's tests started has no such settings
+    basic_ipfs._manager = basic_ipfs.IPFSManager(settings=ONE_MACHINE)
+    basic_ipfs._manager.start()
     yield
 
 
@@ -49,7 +55,8 @@ def _spawn_node_b(
             "/ip4/0.0.0.0/tcp/{swarm_port}",
             "/ip6/::/tcp/{swarm_port}",
         ]
-        basic_ipfs.start()
+        basic_ipfs._manager = basic_ipfs.IPFSManager(settings={ONE_MACHINE!r})
+        basic_ipfs._manager.start()
         # Print readiness sentinel, our address, and peer ID for the parent.
         ipv4, ipv6 = basic_ipfs.my_node_multiaddress()
         peer_id = basic_ipfs.status()["peer_id"]
