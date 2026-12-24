@@ -77,7 +77,7 @@ logger = logging.getLogger(__name__)
 APP_NAME = "basic_ipfs"
 
 # Pinned Kubo version — downloaded automatically if not already present.
-KUBO_VERSION = "v0.40.1"
+KUBO_VERSION = "v0.43.2"
 KUBO_DIST_BASE = "https://dist.ipfs.tech/kubo"
 #: Tried in turn when dist.ipfs.tech does not answer: the same archives, under
 #: the same names, from Kubo's GitHub releases. The SHA-512 checked is the one
@@ -661,6 +661,34 @@ def _write_provenance(binary_path: Path, url: str, sha512_hex: str) -> None:
         pass  # non-fatal
 
 
+def _is_our_older(binary: Path) -> bool:
+    """Is this a Kubo that this package put here, older than the one it wants?
+
+    One somebody placed here themselves is never replaced: it has no note of
+    ours, or is not the version our note says. Nor is a newer one, which a
+    program with a later version of this package installed.
+    """
+    try:
+        noted = json.loads((binary.parent / ".provenance.json").read_text())["version"]
+        if _version_key(noted) >= _version_key(KUBO_VERSION):
+            return False
+        said = subprocess.run(
+            [str(binary), "version", "--number"],
+            capture_output=True, text=True, timeout=30, check=True,
+        ).stdout.strip()
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return False
+    return "v" + said == noted
+
+
+def _version_key(version: str) -> tuple[int, int, int, bool]:
+    if not isinstance(version, str) or not _KUBO_VERSION_RE.match(version):
+        raise ValueError(f"not a Kubo version: {version!r}")
+    numbers, _, candidate = version[1:].partition("-")
+    major, minor, patch = (int(n) for n in numbers.split("."))
+    return major, minor, patch, not candidate
+
+
 def _auto_download_kubo(dest: Path) -> None:
     archive_url, ext = _archive_info()
     _check_disk_space(dest)
@@ -782,6 +810,12 @@ def _find_or_install_kubo() -> Path:
         raise
 
     if user.exists():
+        if _is_our_older(user):
+            try:
+                _auto_download_kubo(user)
+            except (IPFSError, OSError, requests.RequestException) as exc:
+                # it still works: tried again at the next start
+                logger.warning("staying with the Kubo there is: %s", exc)
         try:
             user.chmod(user.stat().st_mode | stat.S_IEXEC)
         except OSError as exc:

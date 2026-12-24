@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import http.server
+import json
 import os
 import shutil
 import subprocess
@@ -136,3 +137,51 @@ def test_a_binary_is_fetched_once_and_only_if_it_is_the_one_named(
     finally:
         server.shutdown()
         server.server_close()
+
+
+def _installed(folder: Path, says: str, noted: str | None) -> Path:
+    """A Kubo of version `says`, with this package's note saying `noted`."""
+    binary = folder / "ipfs"
+    binary.write_text(f"#!/bin/sh\necho {says}\n")
+    binary.chmod(0o755)
+    note = folder / ".provenance.json"
+    note.unlink(missing_ok=True)
+    if noted is not None:
+        note.write_text(json.dumps({"version": noted}))
+    return binary
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in is a shell script")
+def test_only_an_older_kubo_of_our_own_is_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(basic_ipfs, "KUBO_VERSION", "v0.43.2")
+    for says, noted, older in (
+        ("0.40.1", "v0.40.1", True),
+        ("0.43.1", "v0.43.1", True),
+        ("0.43.2", "v0.43.2", False),
+        ("0.44.0", "v0.44.0", False),  # a later version of this package put it
+        ("0.40.1", None, False),  # somebody's own
+        ("0.39.0", "v0.40.1", False),  # somebody's own, put over ours
+        ("0.40.1", "nonsense", False),
+    ):
+        binary = _installed(tmp_path, says, noted)
+        assert basic_ipfs._is_our_older(binary) is older, (says, noted)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in is a shell script")
+def test_with_no_newer_one_to_be_had_the_old_one_is_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    binary = _installed(tmp_path, "0.40.1", "v0.40.1")
+    before = binary.read_bytes()
+    tried = []
+
+    def offline(dest: Path) -> None:
+        tried.append(dest)
+        raise basic_ipfs.IPFSBinaryNotFound("no connection")
+
+    monkeypatch.setattr(basic_ipfs, "_user_binary_path", lambda: binary)
+    monkeypatch.setattr(basic_ipfs, "_auto_download_kubo", offline)
+    assert basic_ipfs._find_or_install_kubo() == binary
+    assert tried == [binary] and binary.read_bytes() == before

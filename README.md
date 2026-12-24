@@ -136,7 +136,7 @@ import basic_ipfs
 
 basic_ipfs.APP_NAME = "MyApp"              # changes default repo location
 basic_ipfs.REPO_PATH = "/mnt/data/ipfs"    # or pin an exact path
-basic_ipfs.KUBO_VERSION = "v0.40.1"        # must be in kubo_checksums.py
+basic_ipfs.KUBO_VERSION = "v0.43.2"        # must be in kubo_checksums.py
 basic_ipfs.API_PORT = 5099                 # if 5001 is taken
 basic_ipfs.GATEWAY_PORT = 8099             # if 8080 is taken (or running 2 nodes)
 basic_ipfs.SWARM_ADDRESSES = ["/ip4/127.0.0.1/tcp/4001"]  # loopback-only swarm
