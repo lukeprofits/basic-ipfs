@@ -283,23 +283,28 @@ Kubo announces to the DHT **every block it has**, again every day: that is its
 `Provide.Strategy` of `"all"`, and `add(..., provide=False)` does not change
 it. Anyone can then look up a CID and find your node. For a program whose
 node holds things it must not be seen to hold, start the daemon with
-`provide_strategy="mfs"`: then only what is in the node's MFS is announced,
-and `mfs_add(cid, "/shown/<cid>")` / `mfs_remove(path)` are how you choose.
-`"mfs"` announces every block under what is listed; `"mfs+entities"` only
-the root of each file. A manager given a strategy will not attach to a
-daemon already running with another: `start()` raises rather than let it
-announce more than you asked.
+`provide_strategy="roots"`: then what is pinned is announced, one record for
+each file however large, and nothing else is. What is to be kept without a word
+is not pinned but listed: `add(..., pin=False)`, then `mfs_add(cid,
+"/quiet/<cid>")` keeps it from garbage collection.
+
+`"mfs"`, and `"mfs+entities"` on newer Kubos, announce what is in MFS instead --
+**and the folders it is in**: whoever sees such a record can fetch the folder,
+and read the name of everything your node lists there. A manager given a strategy
+will not attach to a daemon already running with another: `start()` raises rather
+than let it announce more than you asked.
 
 `provide_stat()` says how that announcing is going -- online or not, how many
 CIDs are scheduled, how many were announced and how many failed -- as Kubo's
 own `ipfs provide stat` reports it.
 
 ```python
-node = basic_ipfs.IPFSManager(provide_strategy="mfs")
+node = basic_ipfs.IPFSManager(provide_strategy="roots")
 node.start()
-cid = node.add(b"for everyone")
-node.mfs_add(cid, f"/shown/{cid}")    # announced, and kept from GC
-node.mfs_remove(f"/shown/{cid}")      # no longer announced
+node.add(b"for everyone")                         # pinned: announced
+cid = node.add(b"for me", pin=False)
+node.mfs_add(cid, f"/quiet/{cid}")                # kept, and nobody told
+node.mfs_has(f"/quiet/{cid}")                     # True
 ```
 
 ### Two-node example

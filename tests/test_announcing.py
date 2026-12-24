@@ -101,6 +101,38 @@ def test_only_what_is_in_mfs_is_scheduled_for_the_dht(tmp_path: Path) -> None:
         m.stop()
 
 
+@pytest.mark.skipif(not os.environ.get("IPFS_E2E"), reason="set IPFS_E2E=1")
+def test_by_roots_a_pin_is_one_record_and_what_is_only_listed_is_none(tmp_path: Path) -> None:
+    """`mfs` announces every block, and the folders too: a list of all there is."""
+    m = basic_ipfs.IPFSManager(
+        port=5629, repo=tmp_path / "ipfs", gateway_port=8629, swarm_port=4629,
+        provide_strategy="roots", in_place=True, settings={"Bootstrap": []},
+    )
+
+    def scheduled() -> int:
+        return int(m.provide_stat()["Sweep"]["schedule"]["keys"])
+
+    try:
+        m.start()
+        before = scheduled()
+        quiet = m.add(os.urandom(3_000_000), provide=False, pin=False)
+        m.mfs_add(quiet, f"/quiet/{quiet}")
+        file = tmp_path / "a file"
+        file.write_bytes(os.urandom(3_000_000))
+        in_place = m.add(file, provide=False, pin=False, in_place=True)
+        m.mfs_add(in_place, f"/quiet/{in_place}")
+        assert scheduled() == before
+        assert m.mfs_has(f"/quiet/{quiet}") and not m.mfs_has("/quiet/other")
+        m.repo_gc()  # listed, so kept, though pinned by nothing
+        for kept in (quiet, in_place):
+            assert not m.pin_check(kept)
+            assert len(m.cat(kept, local_only=True) or b"") == 3_000_000
+        m.add(os.urandom(3_000_000), provide=False)
+        assert scheduled() == before + 1
+    finally:
+        m.stop()
+
+
 class _Lines:
     """A streamed reply from Kubo: newline-delimited JSON."""
 

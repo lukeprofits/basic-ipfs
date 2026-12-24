@@ -1856,10 +1856,14 @@ class IPFSManager:
         cid_version: int = 1,
         raw_leaves: bool | None = None,
         in_place: bool = False,
+        pin: bool = True,
     ) -> str:
+        """``pin=False`` leaves it to garbage collection, unless something else
+        keeps it: a place in MFS (``mfs_add``), say, which tells nobody of it
+        under ``provide_strategy="roots"``, as a pin does."""
         return self._add(
             source,
-            pin=True,
+            pin=pin,
             provide=provide,
             timeout=timeout,
             chunker=chunker,
@@ -2258,6 +2262,16 @@ class IPFSManager:
         except IPFSOperationError as exc:
             if "already" not in str(exc).lower():
                 raise
+
+    def mfs_has(self, path: str) -> bool:
+        """Is there anything at ``path`` in this node's MFS?"""
+        try:
+            self._post("files/stat", params={"arg": path, "hash": "true"}, timeout=60)
+        except IPFSOperationError as exc:
+            if "does not exist" in str(exc) or "not exist" in str(exc):
+                return False
+            raise
+        return True
 
     def mfs_list(self, path: str) -> dict[str, str]:
         """What is in a folder of MFS: each name, and the CID it is. Empty if
