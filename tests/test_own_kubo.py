@@ -5,9 +5,12 @@ Run the real ones with:  IPFS_E2E=1 python -m pytest tests/test_own_kubo.py -v
 
 from __future__ import annotations
 
+import hashlib
+import http.server
 import os
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -87,3 +90,49 @@ def test_a_real_one_runs_by_them(tmp_path: Path) -> None:
             other.start()
     finally:
         m.stop()
+
+
+def _serving(files: dict[str, bytes]) -> Any:
+    asked: list[str] = []
+
+    class Files(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            asked.append(self.path)
+            body = files.get(self.path)
+            self.send_response(404 if body is None else 200)
+            self.send_header("Content-Length", str(len(body or b"")))
+            self.end_headers()
+            self.wfile.write(body or b"")
+
+        def log_message(self, *a: Any) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Files)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_address[1]}", asked
+
+
+def test_a_binary_is_fetched_once_and_only_if_it_is_the_one_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # only from the hosts this package knows, whatever the address says
+    with pytest.raises(basic_ipfs.IPFSBinaryNotFound):
+        basic_ipfs.install_binary("http://127.0.0.1:9/x", tmp_path / "x", sha512="")
+    monkeypatch.setattr(basic_ipfs, "_ALLOWED_DOWNLOAD_HOSTS", ("127.0.0.1",))
+    good, dest = b"the program" * 1000, tmp_path / "bin" / "ipfs"
+    named = hashlib.sha512(good).hexdigest()
+    server, at, asked = _serving({"/good": good, "/other": good + b"!"})
+    try:
+        for bad in ("/other", "/missing"):
+            with pytest.raises(basic_ipfs.IPFSBinaryNotFound):
+                basic_ipfs.install_binary(at + bad, dest, sha512=named)
+            assert list(dest.parent.iterdir()) == []  # nothing that could be run
+        assert basic_ipfs.install_binary(at + "/good", dest, sha512=named) == dest
+        assert dest.read_bytes() == good and os.access(dest, os.X_OK)
+        assert [p.name for p in dest.parent.iterdir()] == ["ipfs"]
+        before = len(asked)
+        assert basic_ipfs.install_binary(at + "/good", dest, sha512=named) == dest
+        assert len(asked) == before
+    finally:
+        server.shutdown()
+        server.server_close()

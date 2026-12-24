@@ -34,6 +34,7 @@ import logging
 import os
 import platform
 import re
+import secrets
 import shutil
 import socket
 import stat
@@ -707,6 +708,40 @@ def _auto_download_kubo(dest: Path) -> None:
     _write_provenance(dest, archive_url, expected)
     logger.info("Kubo %s installed at %s (verified via baked-in SHA-512)",
                 KUBO_VERSION, dest)
+
+
+def install_binary(url: str, dest: str | os.PathLike[str], *, sha512: str) -> Path:
+    """Have a Kubo of the caller's own at ``dest``: one that is there already is
+    left as it is, and otherwise it is fetched from ``url``, the program itself
+    and no archive. For ``IPFSManager(binary=...)``.
+
+    It is put there only if it is the very bytes ``sha512`` names, so whoever
+    hands the file out is not trusted for what is in it. Raises
+    ``IPFSBinaryNotFound``, and leaves nothing behind, if it is not, or if it
+    cannot be had.
+    """
+    place = Path(dest)
+    if place.is_file():
+        return place
+    _check_disk_space(place)
+    place.parent.mkdir(parents=True, exist_ok=True)
+    partial = place.with_name(f".{place.name}.{secrets.token_hex(6)}.partial")
+    try:
+        try:
+            actual = _download(url, partial)
+        except (requests.RequestException, OSError) as exc:
+            raise IPFSBinaryNotFound(f"{url} could not be had: {exc}") from exc
+        if not hmac.compare_digest(actual, sha512.lower()):
+            raise IPFSBinaryNotFound(
+                f"what came from {url} is not what was expected (SHA-512 "
+                f"{actual}). Refusing to install it."
+            )
+        partial.chmod(0o755)
+        os.replace(partial, place)
+    finally:
+        partial.unlink(missing_ok=True)
+    logger.info("Kubo installed at %s (verified)", place)
+    return place
 
 
 def _find_or_install_kubo() -> Path:
@@ -3103,10 +3138,11 @@ __all__ = [
     "StatusDict",
     # power-user internals
     "IPFSManager",
+    "install_binary",
 ]
 
 # Annotations are lazy (PEP 563), so these names exist only for type checkers
 # and don't need to live in the module namespace at runtime. Hide them so
 # `basic_ipfs.<TAB>` doesn't surface them. (Path / TypedDict / overload are
 # kept — they're used at runtime.)
-del Any, Iterable
+del Any, Iterable, Mapping

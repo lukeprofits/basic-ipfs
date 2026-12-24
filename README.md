@@ -226,7 +226,7 @@ may change, which is why it is off unless you ask.
 ### A Kubo of your own
 
 `binary` runs a Kubo you built, with a plugin in it say, in place of the one this
-package installs, and `environment` is added to what it is run with. `settings`
+package installs (`install_binary(url, dest, sha512=...)` fetches one and checks it), and `environment` is added to what it is run with. `settings`
 are Kubo config values by their dotted names. They must hold: a daemon that cannot
 be given them, or one already running without them, is an `IPFSError`.
 
