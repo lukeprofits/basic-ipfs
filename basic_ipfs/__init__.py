@@ -1002,8 +1002,9 @@ def _iter_multipart(
             if isinstance(body, (bytes, bytearray, memoryview)):
                 yield bytes(body)
             elif hasattr(body, "read"):
+                stream: Any = body
                 while True:
-                    chunk = body.read(1 << 16)
+                    chunk = stream.read(1 << 16)
                     if not chunk:
                         break
                     yield chunk
