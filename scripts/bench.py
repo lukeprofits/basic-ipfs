@@ -28,12 +28,12 @@ def main() -> int:
     print(f"Adding {args.n} × {args.size}-byte payloads…")
     cids = []
     t0 = time.monotonic()
-    for i in range(args.n):
+    for _i in range(args.n):
         payload = os.urandom(args.size)
         cids.append(basic_ipfs.add(payload))
     elapsed_add = time.monotonic() - t0
 
-    print(f"Reading them back…")
+    print("Reading them back…")
     t0 = time.monotonic()
     for cid in cids:
         basic_ipfs.get(cid)

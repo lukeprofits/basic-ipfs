@@ -1,6 +1,6 @@
 """Range reads, per-instance endpoints and explicit add() options.
 
-These are what EHE asked for (REQUESTS-from-EHE.md). They are checked here
+These are what a storage network built on this asked for. They are checked here
 without a daemon, by capturing what each call sends to Kubo's RPC.
 """
 
