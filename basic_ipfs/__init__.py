@@ -2395,9 +2395,14 @@ class IPFSManager:
     # cares who it is talking to must check that itself (signatures). The
     # forwarding side does know -- it reaches the peer it named, or nobody.
 
-    def stream_listen(self, name: str, port: int) -> None:
-        """Send peers' streams called `name` to this machine's local `port`."""
-        self._stream("p2p/listen", name, f"/ip4/127.0.0.1/tcp/{port}")
+    def stream_listen(self, name: str, port: int, *, say_who: bool = False) -> None:
+        """Send peers' streams called `name` to this machine's local `port`.
+
+        With `say_who`, each starts with one line more: the peer ID of whoever
+        opened it, which libp2p has checked, and a newline.
+        """
+        address = f"/ip4/127.0.0.1/tcp/{port}"
+        self._stream("p2p/listen", name, address, report_peer=say_who)
 
     def stream_forward(self, name: str, port: int, peer_id: str) -> None:
         """Make local `port` a pipe to `peer_id`'s listener called `name`."""
@@ -2505,8 +2510,12 @@ class IPFSManager:
 
         return stop
 
-    def _stream(self, endpoint: str, name: str, *addrs: str) -> None:
+    def _stream(
+        self, endpoint: str, name: str, *addrs: str, report_peer: bool = False
+    ) -> None:
         params = [("arg", _stream_protocol(name)), *(("arg", a) for a in addrs)]
+        if report_peer:
+            params.append(("report-peer-id", "true"))
         try:
             self._post(endpoint, params=params, timeout=30)
         except IPFSOperationError as exc:

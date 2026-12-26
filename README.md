@@ -189,6 +189,9 @@ b.start()
 b.stream_forward("chat", 9002, "<peer ID of A>")
 ```
 
+`stream_listen("chat", 9001, say_who=True)` starts each stream with the peer ID of
+whoever opened it, on a line of its own.
+
 `stream_close("chat")` closes the listeners and forwards of that name,
 `stream_close("chat", port=9002)` only the forward on that local port, and
 `stream_close()` closes them all.

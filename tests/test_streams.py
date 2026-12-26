@@ -52,6 +52,8 @@ def test_listen_forward_and_close_send_what_kubo_expects() -> None:
     ]
     assert calls[0]["endpoint"] == "p2p/listen"
     assert calls[0]["params"] == [("arg", "/x/chat"), ("arg", "/ip4/127.0.0.1/tcp/9001")]
+    m.stream_listen("chat", 9001, say_who=True)
+    assert calls[5]["params"] == [*calls[0]["params"], ("report-peer-id", "true")]
     assert calls[1]["endpoint"] == "p2p/forward"
     assert calls[1]["params"] == [
         ("arg", "/x/chat"),
@@ -158,6 +160,15 @@ def test_two_programs_talk_through_two_daemons(tmp_path: Path) -> None:
         with socket.create_connection(("127.0.0.1", 9622), timeout=30) as conn:
             conn.sendall(b"hello")
             assert conn.recv(100) == b"echo:hello"
+        # told who it is, if asked for: one line before what it sends
+        a.stream_listen("basic-ipfs-who", 9621, say_who=True)
+        b.stream_forward("basic-ipfs-who", 9624, a.peer_id())
+        with socket.create_connection(("127.0.0.1", 9624), timeout=30) as conn:
+            conn.sendall(b"hello")
+            heard, _ = server.accept()
+            with heard, heard.makefile("rb") as line:
+                assert line.readline() == b.peer_id().encode() + b"\n"
+                assert line.read(5) == b"hello"
         server.close()
         # closing one forward leaves the port refusing, and the listener alone
         b.stream_close("basic-ipfs-test", port=9622)
