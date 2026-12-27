@@ -19,6 +19,7 @@ import hashlib
 import http.server
 import io
 import socketserver
+import subprocess
 import tarfile
 import threading
 from contextlib import contextmanager
@@ -624,3 +625,43 @@ def test_a_mirror_is_used_when_dist_does_not_answer(allow_loopback_host, monkeyp
             # the mirror answered; its bytes are not Kubo's, and are refused
             basic_ipfs._auto_download_kubo(tmp_path / "ipfs")
     assert not (tmp_path / "ipfs").exists()
+
+
+def _says(monkeypatch, version):
+    monkeypatch.setattr(
+        basic_ipfs.subprocess, "run",
+        lambda cmd, **_: subprocess.CompletedProcess(cmd, 0, stdout=version + "\n"),
+    )
+
+
+def test_pinned_passes_over_the_ipfs_on_path(tmp_path, monkeypatch):
+    """An `ipfs` somebody installed years ago is not what a program that needs
+    this one is to be run with."""
+    monkeypatch.setattr(basic_ipfs, "_platform_key", lambda: "linux-amd64")
+    monkeypatch.setattr(basic_ipfs, "user_data_dir", lambda app: str(tmp_path))
+    monkeypatch.setattr(basic_ipfs, "_bundled_binary_path", lambda: tmp_path / "none")
+    monkeypatch.setattr(basic_ipfs.shutil, "which", lambda _: "/usr/bin/ipfs")
+    fetched = []
+    monkeypatch.setattr(basic_ipfs, "_auto_download_kubo", fetched.append)
+    _says(monkeypatch, basic_ipfs.KUBO_VERSION[1:])
+
+    assert basic_ipfs._find_or_install_kubo() == Path("/usr/bin/ipfs")
+    assert fetched == []
+    found = basic_ipfs._find_or_install_kubo(pinned=True)
+    assert fetched == [found]
+    assert found != Path("/usr/bin/ipfs")
+
+
+def test_pinned_refuses_an_older_one_where_none_can_be_fetched(tmp_path, monkeypatch):
+    monkeypatch.setattr(basic_ipfs.platform, "system", lambda: "Plan9")
+    monkeypatch.setattr(basic_ipfs.platform, "machine", lambda: "weirdarch")
+    monkeypatch.setattr(basic_ipfs, "user_data_dir", lambda app: str(tmp_path))
+    monkeypatch.setattr(basic_ipfs.shutil, "which", lambda _: "/opt/kubo/ipfs")
+    for version, good in (("0.20.0", False), ("99.0.0", True), ("nonsense", True)):
+        _says(monkeypatch, version)
+        assert basic_ipfs._find_or_install_kubo() == Path("/opt/kubo/ipfs")
+        if good:
+            assert basic_ipfs._find_or_install_kubo(True) == Path("/opt/kubo/ipfs")
+        else:
+            with pytest.raises(IPFSBinaryNotFound, match="0.20.0"):
+                basic_ipfs._find_or_install_kubo(True)

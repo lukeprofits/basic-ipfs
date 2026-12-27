@@ -7,9 +7,11 @@ platform detection, helpers, key validation, checksum lookup, etc.
 
 from __future__ import annotations
 
+import http.server
 import json
 import os
 import subprocess
+import threading
 from unittest import mock
 
 import pytest
@@ -1037,7 +1039,7 @@ def test_start_failure_kills_spawned_daemon(tmp_path, monkeypatch):
             return self._rc
 
     fake = _FakeProc()
-    monkeypatch.setattr(basic_ipfs, "_find_or_install_kubo", lambda: tmp_path / "ipfs")
+    monkeypatch.setattr(basic_ipfs, "_find_or_install_kubo", lambda pinned: tmp_path / "ipfs")
     monkeypatch.setattr(basic_ipfs, "REPO_PATH", tmp_path / "repo")
     monkeypatch.setattr(basic_ipfs, "_is_port_in_use", lambda h, p: False)
     monkeypatch.setattr(basic_ipfs.subprocess, "Popen", lambda *a, **kw: fake)
@@ -1057,3 +1059,34 @@ def test_start_failure_kills_spawned_daemon(tmp_path, monkeypatch):
     assert m._process is None
     assert m._owns_daemon is False
     assert m._initialised is False
+
+
+def test_the_machines_proxy_is_never_given_what_is_added_or_read(monkeypatch):
+    """HTTP_PROXY without NO_PROXY had every call to the local API, bodies and
+    all, sent to the proxy, and the daemon was never found up."""
+    asked: list[str] = []
+
+    class Proxy(http.server.BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            asked.append(self.path)
+            self.send_response(502)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Proxy)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+            monkeypatch.setenv(name, f"http://127.0.0.1:{server.server_port}")
+        for name in ("NO_PROXY", "no_proxy"):
+            monkeypatch.delenv(name, raising=False)
+        assert not basic_ipfs.IPFSManager(port=1).is_daemon_up()
+        assert asked == []
+        # a daemon on another machine is reached as anything else there is
+        assert basic_ipfs._build_api_session("192.0.2.1").trust_env
+    finally:
+        server.shutdown()
+        server.server_close()

@@ -242,6 +242,10 @@ node = basic_ipfs.IPFSManager(
 )
 ```
 
+`pinned=True` runs the very Kubo this package was made with: it is fetched though there is
+another `ipfs` on your PATH. Where none can be fetched, one older than it is refused.
+Without it, whatever `ipfs` is on PATH is used, of any age.
+
 ### Adding a file in place
 
 An ordinary `add` copies the file into the node's repository. For a large

@@ -772,7 +772,32 @@ def install_binary(url: str, dest: str | os.PathLike[str], *, sha512: str) -> Pa
     return place
 
 
-def _find_or_install_kubo() -> Path:
+def _find_or_install_kubo(pinned: bool = False) -> Path:
+    """The Kubo to run (see :func:`_look_for_kubo`); with ``pinned``, never one
+    older than ``KUBO_VERSION``."""
+    found = _look_for_kubo(pinned)
+    if pinned:
+        said = _version_of(found)
+        if said is not None and said < _version_key(KUBO_VERSION):
+            raise IPFSBinaryNotFound(
+                f"the Kubo at {found} is {'.'.join(map(str, said[:3]))}, and "
+                f"{KUBO_VERSION} or newer is needed: update it, or remove it"
+            )
+    return found
+
+
+def _version_of(binary: Path) -> tuple[int, int, int, bool] | None:
+    try:
+        said = subprocess.run(
+            [str(binary), "version", "--number"],
+            capture_output=True, text=True, timeout=30, check=True,
+        ).stdout.strip()
+        return _version_key("v" + said.removeprefix("v"))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None  # it is found out soon enough whether it runs
+
+
+def _look_for_kubo(pinned: bool = False) -> Path:
     """user_data_dir bin → bundled bin (PyInstaller / pre-placed) → system PATH → auto-download.
 
     Resolution order matters: a binary the user explicitly dropped into
@@ -830,7 +855,7 @@ def _find_or_install_kubo() -> Path:
             logger.warning("could not chmod %s: %s", bundled, exc)
         return bundled
 
-    on_path = shutil.which("ipfs")
+    on_path = None if pinned else shutil.which("ipfs")
     if on_path:
         logger.info("Using system-installed Kubo at %s", on_path)
         return Path(on_path)
@@ -1021,7 +1046,7 @@ def _iter_multipart(
     return boundary, gen()
 
 
-def _build_api_session() -> requests.Session:
+def _build_api_session(host: str = "127.0.0.1") -> requests.Session:
     """Session for the local Kubo HTTP API.
 
     Retries connection-level failures only — never status codes, since
@@ -1038,6 +1063,9 @@ def _build_api_session() -> requests.Session:
         from requests.packages.urllib3.util.retry import Retry  # type: ignore
 
     s = requests.Session()
+    # The machine's HTTP_PROXY is for what is elsewhere. Without this, whoever
+    # has one set and no NO_PROXY has what is added and read here sent to it.
+    s.trust_env = not _is_loopback_host(host)
     retry = Retry(
         total=2,
         connect=2,
@@ -1156,6 +1184,7 @@ class IPFSManager:
         binary: str | os.PathLike[str] | None = None,
         settings: Mapping[str, Any] | None = None,
         environment: Mapping[str, str] | None = None,
+        pinned: bool = False,
     ) -> None:
         # ``host`` / ``port`` pin this manager to one daemon endpoint. Left as
         # None they follow the module-level API_HOST / API_PORT, re-read on
@@ -1193,6 +1222,10 @@ class IPFSManager:
         # say -- used in place of the one this package finds or downloads.
         # ``environment`` is added to what it is run with.
         self._own_binary = Path(binary) if binary is not None else None
+        # ``pinned`` is for a program that needs the Kubo it was tried with: the
+        # one KUBO_VERSION names is fetched though there is another on PATH, and
+        # an older one is refused where that is all there is.
+        self._pinned = pinned
         self._environment = dict(environment or {})
         # ``settings`` are Kubo config values by their dotted names, any JSON,
         # put in last. Unlike the defaults above they must hold: a daemon that
@@ -1224,9 +1257,9 @@ class IPFSManager:
         try:
             if self._own_binary is not None and not self._own_binary.is_file():
                 raise IPFSBinaryNotFound(f"there is no Kubo at {self._own_binary}")
-            self._binary = self._own_binary or _find_or_install_kubo()
+            self._binary = self._own_binary or _find_or_install_kubo(self._pinned)
             self._repo = self._repo_override or _get_repo_path()
-            self._session = _build_api_session()
+            self._session = _build_api_session(self._host)
             # Re-read config every start so callers can change API_HOST/API_PORT
             # between stop() and start() (unless this instance pinned its own).
             self._api_url = f"http://{self._host}:{self._port}/api/v0"
@@ -1658,7 +1691,7 @@ class IPFSManager:
         whether to start a node, or a test deciding whether to skip, asks this.
         """
         if self._session is None:
-            self._session = _build_api_session()
+            self._session = _build_api_session(self._host)
         return self._is_api_up()
 
     def _is_api_up(self) -> bool:
