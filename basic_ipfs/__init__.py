@@ -340,12 +340,26 @@ def _archive_info() -> tuple[str, str]:
 def _archive_urls() -> list[str]:
     """Where the archive may be had, dist.ipfs.tech first, then each mirror."""
     primary, _ext = _archive_info()
-    urls = [primary]
+    said = os.environ.get("BASIC_IPFS_KUBO_FROM")
+    urls = [*([said] if said else []), primary]
     prefix = f"{KUBO_DIST_BASE}/"
     if primary.startswith(prefix):
         rest = primary[len(prefix):]
         urls += [f"{base}/{rest}" for base in KUBO_MIRRORS]
     return urls
+
+
+#: However slowly it comes, a download is given up on after this long
+_LONGEST_DOWNLOAD_S = 3600.0
+
+
+def _on_path(name: str) -> str | None:
+    """A system-installed ``name``. Not one in the current folder: Windows looks there
+    before anywhere else, and that may be where downloads go."""
+    found = shutil.which(name)
+    if found is None or Path(found).resolve().parent == Path.cwd().resolve():
+        return None
+    return found
 
 
 def _download_session() -> requests.Session:
@@ -395,6 +409,8 @@ def _check_redirect_origin(final_url: str) -> None:
             f"Refusing non-HTTPS download URL {final_url!r}. "
             f"Only https:// (or loopback) is allowed."
         )
+    if host and host == (urlparse(os.environ.get('BASIC_IPFS_KUBO_FROM', "")).hostname or "").lower():
+        return  # its owner said so, and the hash decides what is taken
     for allowed in _ALLOWED_DOWNLOAD_HOSTS:
         if host == allowed or host.endswith("." + allowed):
             return
@@ -485,6 +501,7 @@ def _download(
     hasher = hashlib.sha512()
     received = 0
     dest.parent.mkdir(parents=True, exist_ok=True)
+    began = time.monotonic()
     with _download_session() as session, session.get(url, stream=True, timeout=timeout) as r:
         _check_redirect_origin(r.url)
         r.raise_for_status()
@@ -493,6 +510,10 @@ def _download(
             for chunk in r.iter_content(chunk_size=1 << 16):
                 if not chunk:
                     continue
+                if time.monotonic() - began > _LONGEST_DOWNLOAD_S:
+                    raise requests.Timeout(
+                        f"{url} was still coming after {_LONGEST_DOWNLOAD_S:.0f} s"
+                    )
                 received += len(chunk)
                 if received > _MAX_DOWNLOAD_BYTES:
                     raise IPFSBinaryNotFound(
@@ -508,6 +529,8 @@ def _download(
                     if pct >= last_pct_logged + 10:
                         logger.info("  %3d%%  (%d / %d bytes)", pct, received, total)
                         last_pct_logged = pct
+            fh.flush()
+            os.fsync(fh.fileno())
     return hasher.hexdigest().lower()
 
 
@@ -600,6 +623,8 @@ def _extract_binary(archive_path: Path, ext: str, dest: Path) -> None:
                 if src is not None:
                     with open(dest, "wb") as out:
                         shutil.copyfileobj(src, out, length=1 << 16)
+                        out.flush()
+                        os.fsync(out.fileno())
                 break
     else:
         with zipfile.ZipFile(str(archive_path)) as zf:
@@ -689,16 +714,28 @@ def _version_key(version: str) -> tuple[int, int, int, bool]:
     return major, minor, patch, not candidate
 
 
+def _sweep(folder: Path) -> None:
+    """What a download that was killed left there more than a day ago."""
+    for left in folder.glob("*.partial"):
+        try:
+            if time.time() - left.stat().st_mtime > 86400:
+                left.unlink()
+        except OSError:
+            pass
+
+
 def _auto_download_kubo(dest: Path) -> None:
     archive_url, ext = _archive_info()
     _check_disk_space(dest)
     expected = _expected_sha512(archive_url)
 
     dest.parent.mkdir(parents=True, exist_ok=True)
-    archive_tmp = dest.parent / (dest.name + ".archive.partial")
-    archive_tmp.unlink(missing_ok=True)
-    partial = dest.parent / (dest.name + ".partial")
-    partial.unlink(missing_ok=True)
+    _sweep(dest.parent)
+    # names of its own: with one name for all, a second program fetching at the same
+    # moment had its bytes unpacked under the first one's checked hash
+    mine = secrets.token_hex(6)
+    archive_tmp = dest.parent / f"{dest.name}.{mine}.archive.partial"
+    partial = dest.parent / f"{dest.name}.{mine}.partial"
 
     try:
         tried = []
@@ -715,7 +752,9 @@ def _auto_download_kubo(dest: Path) -> None:
             raise IPFSBinaryNotFound(
                 f"could not download Kubo {KUBO_VERSION} from "
                 f"{'; nor '.join(tried)}: check the connection and try again, "
-                f"or put an ipfs binary at {dest} yourself"
+                f"put an ipfs binary at {dest} yourself, or set BASIC_IPFS_KUBO_FROM to "
+                f"an https address that has {_archive_info()[0].rsplit('/', 1)[-1]} (SHA-512 "
+                f"{expected})"
             )
         if not hmac.compare_digest(actual, expected):
             raise IPFSBinaryNotFound(
@@ -730,8 +769,7 @@ def _auto_download_kubo(dest: Path) -> None:
         # Always clean up the streamed archive; never leave a half-written
         # .partial executable around on a verification or extraction failure.
         archive_tmp.unlink(missing_ok=True)
-        if partial.exists() and not dest.exists():
-            partial.unlink(missing_ok=True)
+        partial.unlink(missing_ok=True)
 
     _write_provenance(dest, archive_url, expected)
     logger.info("Kubo %s installed at %s (verified via baked-in SHA-512)",
@@ -828,7 +866,7 @@ def _look_for_kubo(pinned: bool = False) -> Path:
             except OSError as exc:
                 logger.warning("could not chmod %s: %s", manual, exc)
             return manual
-        on_path = shutil.which("ipfs")
+        on_path = _on_path("ipfs")
         if on_path:
             logger.info("Using system-installed Kubo at %s", on_path)
             return Path(on_path)
@@ -855,7 +893,7 @@ def _look_for_kubo(pinned: bool = False) -> Path:
             logger.warning("could not chmod %s: %s", bundled, exc)
         return bundled
 
-    on_path = None if pinned else shutil.which("ipfs")
+    on_path = None if pinned else _on_path("ipfs")
     if on_path:
         logger.info("Using system-installed Kubo at %s", on_path)
         return Path(on_path)

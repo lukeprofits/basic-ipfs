@@ -487,3 +487,5 @@ If you want to add functionality, open a PR. I'll merge it if it keeps the libra
 ### License
 
 MIT. See [LICENSE](LICENSE).
+**If an address has gone.** Kubo is fetched from where its project publishes it, and what comes is taken only if its hash is the one in this package. Should those addresses close one day, set `BASIC_IPFS_KUBO_FROM` to any https address that has the same file.
+
